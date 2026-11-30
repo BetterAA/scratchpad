@@ -1,0 +1,38 @@
+# 方法1：基于二分来写，闭区间写法。第一个遍求最左，第二遍求最右. 区别是在target匹配后得到不是直接返回，而是继续调整
+# 方法2：基于二分，自然返回的值是第一个大于等于target的下标（不在mid匹配时return，而是继续收缩right，如果无法匹配left返回的就是n）。第一遍查找target，第二遍查找target+1的位置
+
+def bsearchLeft(nums,target):
+  ans = -1
+  left,right = 0,len(nums)-1
+  while left <=right:
+    mid = (left+right)//2
+    if nums[mid] == target:
+      ans = mid
+      right = mid-1 # right可达,mid已经确定了，调到下一个可达位置
+    elif: nums[mid] > target:
+      right = mid-1
+    else: left = mid+1
+  return ans
+
+def bsearchRight(nums,target):
+  ans = -1
+  left,right = 0,len(nums)-1
+  while left <= right:
+    mid = (left+right)//2
+    if nums[mid] == target:
+      ans = mid 
+      left = mid+1 # mid确定是解，下一个可能位置是mid+1
+    elif: nums[mid] > target:
+      right = mid -1
+    else: left = mid+1
+  return ans
+
+# main
+left_ans = bsearchLeft(nums,target)
+right_ans = bsearchRight(nums,target)
+if left_ans == -1: return [-1,-1]
+else: return [left_ans,right_ans]
+  
+    
+      
+      
