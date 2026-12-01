@@ -1,0 +1,9 @@
+# 题意：找到num1+num2数组的第k大（K等于中位数的左右侧），比较num1[k/2]和num2[k/2],如果前小于后，则num1[k/2]之前肯定都不会是num1+num2的第K大，可以排除k/2个元素。复杂度O（log(m+n)）
+# 入参是num1的起始下标和num2的起始下标，以及找K大
+
+def solve(nums1,start1,end1,nums2,start2,end2,k):
+  # 边界是啥？
+  if start1>end1: return nums2[k-1]
+  if start2>end2: return nums1[k-1]
+
+  
