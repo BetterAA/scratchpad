@@ -1,0 +1,17 @@
+# 即寻找那个数组旋转点。比较mid和right，判断mid在哪半段，就知道旋转点在哪侧，怎么调整left/right
+# 会写二分法闭区间，参考题目35
+
+def findMin(nums):
+  left,right = 0,len(nums)-1
+  while left<=right:
+    mid = (left+right)//2
+    if nums[mid]>nums[right]:# 左，转点一定在mid右侧
+      left = mid+1
+    else: 右，旋转点可能就是mid,怎么调整？?返回啥
+      right = mid-1
+      if mid-1>=0 and nums[mid-1]>nums[right]:
+        return nums[mid]
+  return nums[left]
+
+  
+      
