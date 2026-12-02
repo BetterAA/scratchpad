@@ -1,0 +1,37 @@
+# 第K大，倒排第K个，例如第1大就是倒序第一个。heapq默认小顶堆
+# 经典解法1：小顶堆（求最大）。小顶堆是根为最小值 ，大顶是根为最大值。 容量为K的小顶堆维护当前子集的最小值，当大于最小值，则可能为第K大，执行入堆。超容量K则出堆。难点是heapq的语法
+# 解法2：基于快速选择，用哨兵把数组分为小于、等于、大于哨兵的三个子数组，根据small/big数组大小和K判断在哪个数组里继续找，
+
+# 堆。调用库函数，heapq默认小顶堆，大顶堆用相反数
+import heapq
+def topkbig(nums,k):
+  minheap=[]
+  for x in nums:
+    heapq.heappush(minheap,x)
+    if len(minheap)>k:
+      heapq.heappop(minheap)
+  return minheap[0] # 堆顶是0，不是-1
+  
+
+#快速选择
+def quickselect(nums,k):
+  if k<=0: return nums[-1]
+  pivot = nums[random.randint(0,len(nums)-1)]
+  small,eql,big = [],[],[]
+  for n in nums:
+    if n> pivot: big.append(n)
+    elif n<pivot: small.append(n)
+    else: eql.append(n)
+  
+  # K为从右到左的第K个元素，想象 small+eql+big=num
+  if len(big) >= k: return quickselect(big,k) # 这里入参k是啥？对于big数组而言还是k
+  if len(nums)-len(small) < k : return quickselect(small,k-(len(nums)-len(small)) # small右侧容纳不下k个，就在small里，新入参是small右界往左数的数量
+  '''
+  直接判断small，参数麻烦
+  # 从右往左数第k个，从左往后数就是n+1-k，以num长度2，k=1为例. 新入参是对于small而言是从small右界往左数的位置
+  # elif len(small)>=(len(nums)+1-k): return quickselect(small, len(small)+1-(len(nums)+1-k)) 
+  '''  
+  else: return pivot
+
+return quickselect(nums,k)
+  

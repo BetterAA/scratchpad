@@ -1,0 +1,16 @@
+# 对每个位置的求最大矩形，左边界是左边第一个更低，右边界是右边第一个更低，当前位置的高度相当于短板，面积就能算了。
+# 暴力法，每个位置分别求左右第一个更低。
+# 优化：单调栈，第一个更低（不含相等），单调递增栈。到当前位置i，比i小的出栈，对于当次每个出栈元素位置j，j的右边更小就是i，j的左边更小就是栈顶（递增栈），那就可以更新i~j为宽、j为高的面积，最终出栈结束时，栈顶元素
+# trick: 方便处理首尾位置，原数组首尾分别增加-1高度
+
+def largestRectangleArea(heights):
+  if not heights: return 0
+  heights = [-1]+ heights+[-1]
+  stack = []
+  ans = 0
+  for i,h in enumerate(heights):
+    while stack and stack[-1]>h: # 是否有等号？h此处作为栈里内容的右边界，不含在面积里，所以要h严格小
+      pos,h = stack.pop()
+      ans = max(ans, (i-pos)*h)
+    stack.append((i,h))
+  return ans

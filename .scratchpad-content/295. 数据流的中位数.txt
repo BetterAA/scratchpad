@@ -1,0 +1,25 @@
+# 实现addNum、findMedian。 用两个堆，一个大顶堆（存最小的k/2个数）m1、一个小顶堆(最大的k/2个数)m2，每次数据添加到大顶堆m1，然后再平衡，大顶堆出堆顶，堆顶再入小顶堆。最后保证大顶堆元素和小顶堆持平或多一个，当总数据量为奇数时，再把小顶堆出堆顶插回大顶堆。当总数据量为1，m1有1个，m2有0个，当总数为2，m1有1个，m2有1个. 
+# heapq默认小顶堆,相反数大顶堆
+# 堆顶是heap[0]不是-1
+
+import heapq
+
+def __init__(self):
+  self.count = 0
+  self.min_heap = []
+  self.max_heap = []
+
+def addNum(num):
+  self.count += 1
+  heapq.heappush(self.max_heap,-num)
+  tmp = -1*heapq.heappop(self.max_heap)
+  heapq.heappush(self.min_heap,tmp)
+  if self.count & 1:
+    tmp = heapq.heappop(self.min_heap)
+    heapq.heappush(self.max_heap,-tmp)
+
+def findMedian():
+  if self.count & 1:
+    return -self.max_heap[0] # 注意：堆顶是heap[0]不是-1
+  else:
+    return 0.5*(-self.max_heap[0]+self.min_heap[0])
