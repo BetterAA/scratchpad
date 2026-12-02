@@ -1,4 +1,4 @@
-# dp[i] 表示长度i的s子串能否拆分,所求dp[n]。 dp[i]=dp[j] if **s[j:i]**在词表中(注意下标：长度为j，对应字符串下标为j-1，所以这里s子串的下标为[j,i-1] )，for j <i.  要求i>j>=0, 含义上i>=1 初始化dp[0]=True
+# dp[i] 表示长度i的s子串能否拆分,所求dp[n]。 dp[i]= dp[j]=True && **s[j:i]**在词表中(注意下标：长度为j，对应字符串下标为j-1，所以这里s子串的下标为[j,i-1] )，for j <i.  要求i>j>=0, 含义上i>=1 初始化dp[0]=True
 
 def wordBreak(s, wordDict):
   n = len(s)
@@ -7,8 +7,8 @@ def wordBreak(s, wordDict):
   dp[0] = True
   for i in range(1,n+1,1):
     for j in range(i):
-      if s[j:i] in words: 
-        dp[i] = dp[j]
+      if s[j:i] in words and d[j]: 
+        dp[i] = True
         break
   return dp[n]
     
