@@ -1,0 +1,22 @@
+# 这题不会。。多练练
+# 问题：每个硬币可以使用无限次怎么考虑？影响递推关系吗？? 二维的不太一样
+# 容量为amount、物品coins的背包问题，dp[i][j]表示用0~i硬币凑金额j的最少数量。
+dp[i][j] = min(1+ dp[i-1][j-nums[i]]) if j>=nums[i] .  ？？？？不对
+所求dp[len(coins)-1][amount], 默认值inf.最终值不是inf就是可达的. 初始dp00 = 0
+# 只求最小，不管排列组合，内外循环都可以
+# 注意：可以二维，也可以一维dpi，毕竟i只依赖上层
+# 易错点：默认值不必用-1，用inf，dp循环没更新到的位置才是-1
+
+'''
+一维反而好理解 dp[i]表示总和amount的最少硬币数 dp[i] = min(1+ dp[i-coin] for coin, if coin<=i )
+'''
+
+def coinChange(coins,amount):
+  n = len(coins)
+  dp = [[float('inf') for _ in range(amount+1)] for _ in range(n) ]
+  for i,coin in enumerate(coins):
+    for c in range(amount+1):  不理解
+      if c < coin: dp[i][c] = dp[i-1][c] 
+      else: dp[i][c] = min(dp[i-1][c], dp[i][c-coin]+1)
+
+  return dp[n-1][amount] if dp[n-1][amount]<float('inf') else -1
