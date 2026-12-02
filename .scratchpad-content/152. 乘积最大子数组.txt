@@ -1,0 +1,14 @@
+# 贪心,有贡献就一直累乘，考虑到负号，同时维护最大和最小，顺序遍历，每个位置更新最大、最小时候，注意max(nums[i],maxv*numsi),min(..)，可能有0的存在让连乘没有贡献了
+
+def solve(nums):
+  if not nums: return 0
+  maxv,minv = float('inf'),float('-inf')
+  for n in nums:
+    if n>0: # 要把当前值乘上去
+      maxv = max(maxv*n,n)
+      minv = min(minv*n,n)
+    else:
+      maxv = max(minv*n,n)
+      minv = min(maxv*n,n)
+  return maxv
+  

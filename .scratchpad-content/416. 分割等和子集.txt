@@ -1,0 +1,8 @@
+# 等价于能否在数据nums中寻找一部分元素，使得总和为amount。 dp[i]表示能否得到总和为i，所求dp[sum/2], dp[i] = dp[i-num] is True, 0<=num<i  for num in nums.
+# 初始化，dp[0]=True,初始False
+
+def solve(nums):
+  if not nums: return True
+  summ = sum(nums)
+  if summ&1 : return False
+  dp = [False for _ in range()]
