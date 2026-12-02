@@ -1,0 +1,15 @@
+# 按case来理解就行：对当前字符，找到最远位置作为当前子串右边界，依次向后找，有更远位置就更新右边界，直接当前位置到达右边界，说明中间的所有子串都包住了，得到子串。继续向右找
+
+def partitionLabels(s):
+  max_pos = {}
+  for i,c in enumerate(s):
+    max_pos[c] = i
+  
+  ans = []
+  left,right = 0,0
+  for i,c in enumerate(s):
+    if c in max_pos: right = max(right,max_pos[c])
+    if i == right:
+      ans.append(s[left:right+1])
+      left,right = i+1,i+1
+   return ans
