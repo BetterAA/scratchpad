@@ -31,11 +31,24 @@
   }
   a.file:active { background: #f3f4f6; }
   .name { font-size: 15px; word-break: break-all; }
-  .meta { margin-top: 4px; color: #6b7280; font-size: 12px; }
+  .meta { margin-top: 4px; color: #6b7280; font-size: 12px; display: block; }
   .get {
     flex-shrink: 0; font-size: 13px; color: #fff; background: #111827;
     border-radius: 8px; padding: 6px 10px;
   }
+  form {
+    margin-top: 12px; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
+    padding: 16px;
+  }
+  input {
+    width: 100%; font-size: 17px; padding: 12px 14px;
+    border: 1px solid #d1d5db; border-radius: 10px;
+  }
+  button {
+    width: 100%; margin-top: 12px; font-size: 17px; padding: 12px 14px;
+    border: 0; border-radius: 10px; background: #111827; color: #fff;
+  }
+  #err { color: #b42318; font-size: 14px; margin: 10px 0 0; }
 </style>
 </head>
 <body>
@@ -43,29 +56,52 @@
   <span class="brand">草稿</span>
   <a class="back" href="./">返回</a>
 </header>
-<main>
-  <h1>可下载文件</h1>
-  <p class="hint">点一行即可下载到手机。</p>
-  <ul>
-    <li>
-      <a class="file" href="20261203_1030_techspot.log.tmp" download="20261203_1030_techspot.log.tmp">
-        <span>
-          <span class="name">20261203_1030_techspot.log.tmp</span>
-          <span class="meta">30.7 KB · 2026-12-03 19:18</span>
-        </span>
-        <span class="get">下载</span>
-      </a>
-    </li>
-    <li>
-      <a class="file" href="20261201_1501.log.tmp" download="20261201_1501.log.tmp">
-        <span>
-          <span class="name">20261201_1501.log.tmp</span>
-          <span class="meta">32.5 KB · 2026-12-02 21:26</span>
-        </span>
-        <span class="get">下载</span>
-      </a>
-    </li>
-  </ul>
+<main id="gate">
+  <h1>输入密码</h1>
+  <p class="hint">密码正确后显示可下载文件。</p>
+  <form id="f">
+    <input id="pw" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="密码">
+    <button type="submit">打开</button>
+    <p id="err" hidden>密码不正确</p>
+  </form>
 </main>
+<main id="list" hidden></main>
+<script>
+const payload = {
+  iter: 120000,
+  salt: "nmCgVmGbr6HcXfqJHyCEtA==",
+  iv: "h8IZPRvx7a250G7O",
+  data: "N5U+17YrFEulHjQnUBQWDY+rOyznr/F3fJcMLDyKIDNCXgfU1la25Cmf4hMNu3yNatqK/4GH/gauY+zPJgojU2ooVt2P6B9de3fq7qXJ4oW4kQZIaeth80F/VDLrcItA8+ZMJ4u3J7VA/I7rcdiyMhGwOGwre0svzZCOX9OrgNOggikzLcGtg5gFww6axOAqhlFfRC+xHDF/HzAChGXNlcCkXlp+eVEquvox3to0QUKQdnC7JQJTZpwKCnQSbTsRgqOm3wSIGz61pzY4aAANk75R0FPJqpx4lr+JAP8Ht2k3U1W+6o6E+r1PitGMl/oBrheqzeAr1w/hlyW2Uu0RD6b7g9DnoAWIOY0SiJ9cm5deKRgW8cBjouUF019AiWgIEupDnYrcpJzAlroTSYLySrVAAmWOmZ5zPpC2J2NgrcXewvY/akTIbUMpFZyKTLL8ZQrVnkH0Ps41P2Lh4WOQrMs9bXdVCfV8Qp92p0ndTXMdgkm5qVswTPcJHNLwqT/kufArHZIABGOg46Trhijd2htqHx+C+ELO3C2ePi8HkyKSGdbE9HMFPVmZNuTZKSKtYyRTu9l0yCLYzOLPtoHWrZ8cBOSjnhnVXoVsMwxUjJqGMOgKM6ixscpkxcXSDTjJHqCXydge+sCxLtFkSJY+JKQkQ/E2nf2ov5fe8SKUlpZ4At3rI4D3fXrmNeKCTS9T0qgc8s5qiWXHqxMBhgBO9D7I1iSmhdl0aKjeR/ZpKxdfHZY9agEPtyDBe4Z+zzsfzBZ0aAYlzKRpuHLe+CXxhA3eZbUE2uP83VF6U73eXLafOcEp7us8DDMATjmHBmIhCJfgT7bsD+2S1f56R97CSKIJ1ROj4qly6FML7UFzKDPxrHsyUW/KAKuvDUTTFvudGVYRQQ45r4IPgdFc49aBSxoQJF1WPFw03t+ylFkcaaoLLFVX93iwhyRlZBxN6YrliRZARiMIw78TLzvfSBhGX8XV/XQdyHbc5WSlPgLDB1duEA=="
+};
+function b64(s) {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+document.getElementById("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = document.getElementById("err");
+  err.hidden = true;
+  try {
+    const km = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(document.getElementById("pw").value),
+      "PBKDF2", false, ["deriveKey"]
+    );
+    const key = await crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt: b64(payload.salt), iterations: payload.iter, hash: "SHA-256" },
+      km, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
+    );
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: b64(payload.iv) }, key, b64(payload.data)
+    );
+    document.getElementById("list").innerHTML = new TextDecoder().decode(plain);
+    document.getElementById("gate").hidden = true;
+    document.getElementById("list").hidden = false;
+  } catch (ex) {
+    err.hidden = false;
+  }
+});
+</script>
 </body>
 </html>
