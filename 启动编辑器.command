@@ -1,17 +1,40 @@
 #!/bin/bash
 # 草稿（本地版）启动器
-# 双击本文件：启动本地服务（静态页面 + Python 运行接口），
+# 双击本文件：启动本地服务（静态页面、Python 运行和加密 Git 同步），
 # 并以独立窗口（Chrome 应用模式，无标签栏）打开页面
-# 数据仅保存在本机浏览器 localStorage，不联网上传
 
 PORT=8765
 URL="http://127.0.0.1:$PORT/"
 cd "$(dirname "$0")"
 
+SCRATCHPAD_PYTHON=python3
+SCRATCHPAD_RUNTIME="$HOME/Library/Application Support/Scratchpad/runtime"
+has_encryption() {
+  "$1" -B -c 'from cryptography.hazmat.primitives.ciphers.aead import AESGCM' 2>/dev/null
+}
+
+if has_encryption "$SCRATCHPAD_RUNTIME/bin/python"; then
+  SCRATCHPAD_PYTHON="$SCRATCHPAD_RUNTIME/bin/python"
+elif ! has_encryption "$SCRATCHPAD_PYTHON"; then
+  if ! has_encryption "$SCRATCHPAD_RUNTIME/bin/python"; then
+    printf '%s\n' '正在准备 Git 加密组件…'
+    if ! (
+      umask 077
+      "$SCRATCHPAD_PYTHON" -m venv --system-site-packages "$SCRATCHPAD_RUNTIME" &&
+        "$SCRATCHPAD_RUNTIME/bin/python" -m pip install --disable-pip-version-check --no-input --only-binary=:all: --retries 1 --timeout 15 cryptography
+    ); then
+      printf '%s\n' 'Git 加密组件安装失败。编辑器仍可本地使用，网络恢复后可重新启动。' >&2
+    fi
+  fi
+  if has_encryption "$SCRATCHPAD_RUNTIME/bin/python"; then
+    SCRATCHPAD_PYTHON="$SCRATCHPAD_RUNTIME/bin/python"
+  fi
+fi
+
 # 该端口专用于本工具：先停掉可能在跑的旧版服务，再启动最新后端
 lsof -ti :"$PORT" -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null
 sleep 0.3
-nohup python3 server.py >/dev/null 2>&1 &
+nohup "$SCRATCHPAD_PYTHON" -B server.py >/dev/null 2>&1 &
 sleep 0.6
 
 # 优先 Chrome 应用模式独立窗口；无 Chrome 用 Edge；都没有退回默认浏览器新窗口

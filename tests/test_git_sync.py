@@ -3,6 +3,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from git_sync import (
@@ -57,6 +58,7 @@ class GitRepositoryTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.temp.name, "work")
         self.remote = os.path.join(self.temp.name, "remote.git")
+        self.key_path = Path(self.temp.name, "private", "git-sync.key")
         os.makedirs(self.root)
         run_git(self.temp.name, "init", "--bare", self.remote)
         run_git(self.root, "init")
@@ -80,24 +82,147 @@ class GitRepositoryTest(unittest.TestCase):
         run_git(other, "config", "user.name", "Other Editor")
         return other
 
+    def repository(self, root=None, **kwargs):
+        return GitRepository(root or self.root, key_path=self.key_path, **kwargs)
+
     def remote_content(self, title):
-        return run_git(
-            self.remote, "show", "main:" + relative_path_for_title(title),
-        ).stdout
+        return next(item["content"] for item in self.repository(self.remote)._read_items("main", 3650)
+                    if item["title"] == title)
+
+    def remote_paths(self):
+        return run_git(self.remote, "ls-tree", "-r", "--name-only", "main", "--",
+                       ".scratchpad-content").stdout.splitlines()
+
+    def commit_legacy_note(self, title, content):
+        path = relative_path_for_title(title)
+        note = Path(self.root, path)
+        note.parent.mkdir(exist_ok=True)
+        note.write_text(content, encoding="utf-8")
+        run_git(self.root, "add", "--", path)
+        run_git(self.root, "commit", "-m", "legacy note", "--", path)
+        return path
+
+    def test_push_encrypts_title_and_text_and_reuses_the_anonymous_path(self):
+        repo = self.repository()
+        title, content = "私密标题", "只在本机还原的正文\r\n🐾"
+        repo.push([{"title": title, "content": content}])
+        paths = self.remote_paths()
+        self.assertEqual(len(paths), 1)
+        self.assertTrue(paths[0].endswith(".enc"))
+        self.assertNotIn(title, paths[0])
+        blob = run_git(self.remote, "show", "main:" + paths[0]).stdout
+        self.assertNotIn(title, blob)
+        self.assertNotIn(content.splitlines()[0], blob)
+        self.assertEqual(self.key_path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(self.key_path.name, run_git(self.root, "ls-files").stdout)
+
+        other = self.repository(self.clone_remote())
+        self.assertEqual(other.pull()["items"][0]["title"], title)
+        self.assertEqual(other.pull()["items"][0]["content"], content)
+        other.push([{"title": title, "content": "updated"}])
+        self.assertEqual(self.remote_paths(), paths)
+        self.assertEqual(self.remote_content(title), "updated")
+
+    def test_pushing_a_legacy_title_replaces_only_that_plaintext_file(self):
+        old_path = self.commit_legacy_note("legacy", "old")
+        other_path = self.commit_legacy_note("another", "keep me")
+        run_git(self.root, "push", "origin", "main")
+        repo = self.repository()
+        self.assertEqual({item["title"] for item in repo.pull()["items"]}, {"legacy", "another"})
+        self.assertFalse(self.key_path.exists())
+
+        repo.push([{"title": "legacy", "content": "replacement"}])
+
+        self.assertNotIn(old_path, self.remote_paths())
+        self.assertIn(other_path, self.remote_paths())
+        self.assertEqual(self.remote_content("legacy"), "replacement")
+        self.assertEqual(self.remote_content("another"), "keep me")
+
+    def test_pending_plaintext_commits_are_not_uploaded_in_history(self):
+        self.commit_legacy_note("pending", "private data from an older version")
+        old_remote = run_git(self.remote, "rev-parse", "main").stdout
+
+        with self.assertRaisesRegex(GitSyncError, "未推送的明文"):
+            self.repository().push([{"title": "pending", "content": "replacement"}])
+
+        self.assertEqual(run_git(self.remote, "rev-parse", "main").stdout, old_remote)
+
+    def test_push_does_not_restore_plaintext_history_removed_from_remote(self):
+        initial = run_git(self.remote, "rev-parse", "main").stdout.strip()
+        self.commit_legacy_note("legacy", "previously published plaintext")
+        run_git(self.root, "push", "origin", "main")
+        repo = self.repository()
+        items = [{"title": "legacy", "content": "encrypted replacement"}]
+        repo.push(items)
+        previous = run_git(self.remote, "rev-parse", "main").stdout.strip()
+        run_git(self.remote, "update-ref", "refs/heads/main", initial, previous)
+
+        with self.assertRaisesRegex(GitSyncError, "未推送的明文"):
+            repo.push(items)
+
+        self.assertEqual(run_git(self.remote, "rev-parse", "main").stdout.strip(), initial)
+
+    def test_push_rechecks_plaintext_history_if_remote_rewinds_after_fetch(self):
+        initial = run_git(self.remote, "rev-parse", "main").stdout.strip()
+        self.commit_legacy_note("legacy", "previously published plaintext")
+        run_git(self.root, "push", "origin", "main")
+        repo = self.repository()
+        repo.push([{"title": "legacy", "content": "encrypted replacement"}])
+        previous = run_git(self.remote, "rev-parse", "main").stdout.strip()
+        real_run = repo._run
+
+        def rewind_before_push(args, **kwargs):
+            if args[0] == "push":
+                run_git(self.remote, "update-ref", "refs/heads/main", initial, previous)
+            return real_run(args, **kwargs)
+
+        with mock.patch.object(repo, "_run", side_effect=rewind_before_push):
+            with self.assertRaisesRegex(GitSyncError, "未推送的明文"):
+                repo.push([{"title": "legacy", "content": "another encrypted version"}])
+
+        self.assertEqual(run_git(self.remote, "rev-parse", "main").stdout.strip(), initial)
+
+    def test_missing_or_wrong_key_does_not_silently_start_another_vault(self):
+        self.repository().push([{"title": "note", "content": "private"}])
+        self.key_path.unlink()
+        with self.assertRaisesRegex(GitSyncError, "密钥"):
+            self.repository().pull()
+        with self.assertRaisesRegex(GitSyncError, "密钥"):
+            self.repository().push([{"title": "note", "content": "replace"}])
+        self.assertFalse(self.key_path.exists())
+
+        self.key_path.touch(mode=0o600)
+        self.key_path.write_bytes(os.urandom(32))
+        with self.assertRaisesRegex(GitSyncError, "密钥"):
+            self.repository().pull()
+        self.assertEqual(len(self.remote_paths()), 1)
+
+    def test_pull_rejects_modified_ciphertext(self):
+        repo = self.repository()
+        repo.push([{"title": "note", "content": "private"}])
+        path = self.remote_paths()[0]
+        file = Path(self.root, path)
+        value = file.read_text(encoding="ascii")
+        index = len(value) // 2
+        file.write_text(value[:index] + ("A" if value[index] != "A" else "B") + value[index+1:],
+                        encoding="ascii")
+        run_git(self.root, "add", "--", path)
+        run_git(self.root, "commit", "-m", "change encrypted blob")
+        run_git(self.root, "push", "origin", "main")
+
+        with self.assertRaisesRegex(GitSyncError, "密文"):
+            repo.pull()
 
     def test_push_overwrites_same_title_and_pull_returns_recent_content(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         repo.push([{"title": "工作记录", "content": "first"}])
         repo.push([{"title": "工作记录", "content": "latest"}])
-        local_text = run_git(
-            self.root, "show", "main:.scratchpad-content/工作记录.txt"
-        ).stdout
-        self.assertEqual(local_text, "latest")
+        self.assertEqual(self.remote_content("工作记录"), "latest")
         pulled = repo.pull(1)
         self.assertEqual(pulled["items"][0]["content"], "latest")
 
     def test_push_rejects_invalid_item_before_writing(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         with self.assertRaises(GitSyncError):
             repo.push([{"title": "bad/name", "content": "unsafe"}])
         self.assertFalse(os.path.exists(os.path.join(self.root, ".scratchpad-content")))
@@ -113,7 +238,7 @@ class GitRepositoryTest(unittest.TestCase):
         ):
             with self.subTest(args=args):
                 with mock.patch("git_sync.subprocess.run", return_value=completed) as run:
-                    GitRepository(self.root)._run(args)
+                    self.repository()._run(args)
                 self.assertEqual(run.call_args[1]["timeout"], expected_timeout)
 
     def test_timeout_messages_distinguish_remote_and_local_commands(self):
@@ -122,7 +247,7 @@ class GitRepositoryTest(unittest.TestCase):
                 error = subprocess.TimeoutExpired(["git", command], 120)
                 with mock.patch("git_sync.subprocess.run", side_effect=error):
                     with self.assertRaises(GitSyncError) as raised:
-                        GitRepository(self.root, timeout=120)._run([command])
+                        self.repository(timeout=120)._run([command])
                 message = str(raised.exception)
                 if command == "log":
                     self.assertEqual(message, "Git 操作超时")
@@ -131,7 +256,7 @@ class GitRepositoryTest(unittest.TestCase):
                     self.assertIn("网络或 Git 登录状态", message)
 
     def test_retry_push_uploads_local_commit_after_a_network_timeout(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         items = [{"title": "工作记录", "content": "saved before timeout"}]
         original_run = subprocess.run
 
@@ -152,13 +277,10 @@ class GitRepositoryTest(unittest.TestCase):
         self.assertEqual(
             run_git(self.remote, "rev-parse", "main").stdout, local_commit,
         )
-        self.assertEqual(
-            run_git(self.remote, "show", "main:.scratchpad-content/工作记录.txt").stdout,
-            items[0]["content"],
-        )
+        self.assertEqual(self.remote_content("工作记录"), items[0]["content"])
 
     def test_push_retries_pending_commit_when_content_unchanged(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         repo.push([{"title": "笔记", "content": "v1"}])
 
         # 模拟推送失败：远端暂时不可用，提交只保存在本地
@@ -172,13 +294,10 @@ class GitRepositoryTest(unittest.TestCase):
         result = repo.push([{"title": "笔记", "content": "v2"}])
         self.assertFalse(result["changed"])
         self.assertEqual(result["pushed"], 1)
-        remote_text = run_git(
-            self.remote, "show", "main:.scratchpad-content/笔记.txt"
-        ).stdout
-        self.assertEqual(remote_text, "v2")
+        self.assertEqual(self.remote_content("笔记"), "v2")
 
     def test_push_without_changes_and_without_pending_commits(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         repo.push([{"title": "笔记", "content": "v1"}])
         result = repo.push([{"title": "笔记", "content": "v1"}])
         self.assertEqual(
@@ -191,10 +310,10 @@ class GitRepositoryTest(unittest.TestCase):
             handle.write("remote documentation\n")
         run_git(other, "add", "README.md")
         run_git(other, "commit", "-m", "remote documentation")
-        GitRepository(other).push([{"title": "远端笔记", "content": "keep remote"}])
+        self.repository(other).push([{"title": "远端笔记", "content": "keep remote"}])
         remote_commit = run_git(self.remote, "rev-parse", "main").stdout.strip()
 
-        result = GitRepository(self.root).push([{"title": "本地笔记", "content": "keep local"}])
+        result = self.repository().push([{"title": "本地笔记", "content": "keep local"}])
 
         self.assertTrue(result["changed"])
         self.assertEqual(self.remote_content("本地笔记"), "keep local")
@@ -203,10 +322,10 @@ class GitRepositoryTest(unittest.TestCase):
         run_git(self.root, "merge-base", "--is-ancestor", remote_commit, "HEAD")
 
     def test_push_uses_submitted_content_for_a_conflicting_title(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         repo.push([{"title": "工作记录", "content": "initial\n"}])
         other = self.clone_remote()
-        GitRepository(other).push([
+        self.repository(other).push([
             {"title": "工作记录", "content": "remote edit\n"},
             {"title": "远端新增", "content": "preserve"},
         ])
@@ -218,11 +337,11 @@ class GitRepositoryTest(unittest.TestCase):
         self.assertEqual(run_git(self.root, "ls-files", "-u").stdout, "")
 
     def test_same_title_overwrite_does_not_combine_nonconflicting_edits(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         seed = "first\nsecond\nthird\nfourth\nfifth\n"
         repo.push([{"title": "工作记录", "content": seed}])
         other = self.clone_remote()
-        GitRepository(other).push([
+        self.repository(other).push([
             {"title": "工作记录", "content": seed.replace("first", "remote first")},
         ])
         local_content = seed.replace("fifth", "local fifth")
@@ -232,9 +351,9 @@ class GitRepositoryTest(unittest.TestCase):
         self.assertEqual(self.remote_content("工作记录"), local_content)
 
     def test_push_retries_if_remote_advances_again_during_sync(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         other = self.clone_remote()
-        other_repo = GitRepository(other)
+        other_repo = self.repository(other)
         other_repo.push([{"title": "远端笔记", "content": "first remote edit"}])
         real_run = repo._run
         push_attempts = []
@@ -242,14 +361,14 @@ class GitRepositoryTest(unittest.TestCase):
         def advance_remote_on_retry(args, **kwargs):
             if args[0] == "push":
                 push_attempts.append(args)
-                if len(push_attempts) == 2:
+                if len(push_attempts) == 1:
                     other_repo.push([{"title": "远端笔记", "content": "second remote edit"}])
             return real_run(args, **kwargs)
 
         with mock.patch.object(repo, "_run", side_effect=advance_remote_on_retry):
             repo.push([{"title": "本地笔记", "content": "local edit"}])
 
-        self.assertEqual(len(push_attempts), 3)
+        self.assertEqual(len(push_attempts), 2)
         self.assertEqual(self.remote_content("远端笔记"), "second remote edit")
         self.assertEqual(self.remote_content("本地笔记"), "local edit")
 
@@ -263,11 +382,11 @@ class GitRepositoryTest(unittest.TestCase):
         run_git(other, "push", "origin", "main")
 
         with self.assertRaisesRegex(GitSyncError, "README.md"):
-            GitRepository(self.root).push([{"title": "本地笔记", "content": "saved locally"}])
+            self.repository().push([{"title": "本地笔记", "content": "saved locally"}])
 
         self.assertEqual(run_git(self.root, "show", "HEAD:README.md").stdout, "local code\n")
         self.assertEqual(run_git(self.remote, "show", "main:README.md").stdout, "remote code\n")
-        self.assertEqual(run_git(self.root, "show", "HEAD:" + relative_path_for_title("本地笔记")).stdout, "saved locally")
+        self.assertEqual(self.repository()._read_items("HEAD", 1)[0]["content"], "saved locally")
         self.assertEqual(run_git(self.root, "status", "--porcelain", "--untracked-files=no").stdout, "")
         self.assertNotEqual(subprocess.run(
             ["git", "rev-parse", "--verify", "MERGE_HEAD"], cwd=self.root,
@@ -276,13 +395,13 @@ class GitRepositoryTest(unittest.TestCase):
 
     def test_remote_sync_preserves_unrelated_staged_changes(self):
         other = self.clone_remote()
-        GitRepository(other).push([{"title": "远端笔记", "content": "remote edit"}])
+        self.repository(other).push([{"title": "远端笔记", "content": "remote edit"}])
         with open(os.path.join(self.root, "README.md"), "w", encoding="utf-8") as handle:
             handle.write("uncommitted code\n")
         run_git(self.root, "add", "README.md")
 
         with self.assertRaisesRegex(GitSyncError, "未提交"):
-            GitRepository(self.root).push([{"title": "本地笔记", "content": "local edit"}])
+            self.repository().push([{"title": "本地笔记", "content": "local edit"}])
 
         self.assertEqual(run_git(self.root, "show", ":README.md").stdout, "uncommitted code\n")
         self.assertEqual(run_git(self.root, "show", "HEAD:README.md").stdout, "test\n")
@@ -295,11 +414,12 @@ class GitRepositoryTest(unittest.TestCase):
         )
         with mock.patch("git_sync.subprocess.run", return_value=result):
             with self.assertRaisesRegex(GitSyncError, "Authentication failed"):
-                GitRepository(self.root)._run(["push", "origin", "main"])
+                self.repository()._run(["push", "origin", "main"])
 
     def test_remote_rename_does_not_change_another_title(self):
-        repo = GitRepository(self.root)
-        repo.push([{"title": "原标题", "content": "original remote text\n"}])
+        repo = self.repository()
+        self.commit_legacy_note("原标题", "original remote text\n")
+        run_git(self.root, "push", "origin", "main")
         other = self.clone_remote()
         run_git(other, "mv", relative_path_for_title("原标题"), relative_path_for_title("新标题"))
         run_git(other, "commit", "-m", "rename a title")
@@ -311,14 +431,15 @@ class GitRepositoryTest(unittest.TestCase):
         self.assertEqual(self.remote_content("新标题"), "original remote text\n")
 
     def test_remote_symlink_is_replaced_without_overwriting_its_target(self):
-        repo = GitRepository(self.root)
+        repo = self.repository()
         items = [{"title": "工作记录", "content": "local note\n"}]
         repo.push(items)
         other = self.clone_remote()
-        note = os.path.join(other, relative_path_for_title("工作记录"))
+        encrypted_path = self.remote_paths()[0]
+        note = os.path.join(other, encrypted_path)
         os.unlink(note)
         os.symlink("../README.md", note)
-        run_git(other, "add", "--", relative_path_for_title("工作记录"))
+        run_git(other, "add", "--", encrypted_path)
         run_git(other, "commit", "-m", "replace note with symlink")
         run_git(other, "push", "origin", "main")
 
@@ -327,7 +448,7 @@ class GitRepositoryTest(unittest.TestCase):
         self.assertEqual(self.remote_content("工作记录"), "local note\n")
         self.assertEqual(run_git(self.remote, "show", "main:README.md").stdout, "test\n")
         self.assertEqual(run_git(self.root, "show", "HEAD:README.md").stdout, "test\n")
-        self.assertFalse(os.path.islink(os.path.join(self.root, relative_path_for_title("工作记录"))))
+        self.assertFalse(os.path.islink(os.path.join(self.root, encrypted_path)))
 
     def test_symlinked_sync_directory_is_rejected_before_writing(self):
         outside = os.path.join(self.temp.name, "outside")
@@ -335,7 +456,7 @@ class GitRepositoryTest(unittest.TestCase):
         os.symlink(outside, os.path.join(self.root, ".scratchpad-content"))
 
         with self.assertRaisesRegex(GitSyncError, "符号链接"):
-            GitRepository(self.root).push([{"title": "笔记", "content": "must stay local"}])
+            self.repository().push([{"title": "笔记", "content": "must stay local"}])
 
         self.assertEqual(os.listdir(outside), [])
 
@@ -359,14 +480,14 @@ class GitRepositoryTest(unittest.TestCase):
         os.chmod(hook, 0o755)
 
         with self.assertRaises(GitSyncError) as raised:
-            GitRepository(self.root).push([{"title": "本地笔记", "content": "saved note"}])
+            self.repository().push([{"title": "本地笔记", "content": "saved note"}])
 
         message = str(raised.exception)
         self.assertIn("original hook failure", message)
         self.assertIn("撤销合并", message)
         self.assertIn("未完成的合并", message)
         self.assertNotIn("再次推送可继续补发", message)
-        self.assertEqual(run_git(self.root, "show", "HEAD:" + relative_path_for_title("本地笔记")).stdout, "saved note")
+        self.assertEqual(self.repository()._read_items("HEAD", 1)[0]["content"], "saved note")
         with open(os.path.join(self.root, "README.md"), encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "hook edited file\n")
 

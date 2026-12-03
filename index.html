@@ -588,7 +588,7 @@
     gitPushMask.classList.remove("show");
     setGitBusy(true);
     showPanel("推送 Git", "正在提交 " + pendingGitItems.length + " 个标题…", false);
-    gitRequest("/git/push", { items: pendingGitItems })
+    gitRequest("/git/push-encrypted", { items: pendingGitItems })
       .then(function (result) {
         var message = result.changed
           ? "已推送 " + result.count + " 个标题，提交 " + result.commit + "。"
@@ -639,8 +639,13 @@
   });
 
   gitRequest("/git/status")
-    .then(function (status) { setGitAvailability(!!status.available, status.error); })
-    .catch(function () { setGitAvailability(false, "仅本地版可用"); });
+    .then(function (status) {
+      setGitAvailability(!!status.available && status.encryptionVersion === 1,
+        status.error || "请重新启动本地编辑器以启用 Git 加密");
+    })
+    .catch(function (error) {
+      setGitAvailability(false, /^Git 服务请求失败/.test(error.message) ? "仅本地版可用" : error.message);
+    });
 
   /* ---------- time：倒计时（默认 15 分钟，可编辑） ---------- */
   var timerInterval = null;

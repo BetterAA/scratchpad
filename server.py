@@ -7,7 +7,7 @@ import sys
 import tempfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from git_sync import GitRepository, GitSyncError, GitSyncValidationError
+from git_sync import AESGCM, GitRepository, GitSyncError, GitSyncValidationError
 
 PORT = 8765
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -41,14 +41,16 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/git/status":
             try:
                 status = GIT_REPOSITORY.status()
-                self._json(200, {"available": True, **status})
+                if AESGCM is None:
+                    raise GitSyncError("缺少 Git 加密组件，请用启动器重新打开编辑器")
+                self._json(200, {"available": True, "encryptionVersion": 1, **status})
             except GitSyncError as exc:
                 self._json(503, {"available": False, "error": str(exc)})
             return
         super().do_GET()
 
     def do_POST(self):
-        if self.path == "/git/push":
+        if self.path in ("/git/push-encrypted", "/git/push"):
             self._git_push()
             return
         if self.path == "/git/pull":
